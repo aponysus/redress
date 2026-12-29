@@ -178,6 +178,9 @@ class AsyncPolicy:
         exc: RetryExhaustedError,
     ) -> None:
         """Handle RetryExhaustedError in call mode."""
+        if exc.stop_reason is StopReason.DEADLINE_EXCEEDED and exc.attempts == 0:
+            record_cancel(ctx)
+            return
         klass = exc.last_class or ErrorClass.UNKNOWN
         record_failure(ctx, klass)
 
@@ -291,7 +294,9 @@ class AsyncPolicy:
         if ctx.breaker is not None:
             if outcome.ok:
                 record_success(ctx)
-            elif outcome.stop_reason == StopReason.ABORTED:
+            elif outcome.stop_reason is StopReason.ABORTED or (
+                outcome.stop_reason is StopReason.DEADLINE_EXCEEDED and outcome.attempts == 0
+            ):
                 record_cancel(ctx)
             else:
                 klass = outcome.last_class or ErrorClass.UNKNOWN

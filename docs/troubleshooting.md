@@ -57,10 +57,10 @@ For async operations use `AsyncPolicy(retry=AsyncRetry(...))` and
 | `SCHEDULED` | A sleeper returned `SleepDecision.DEFER` | Arrange execution externally using `next_sleep_s`; Redress has not queued a job |
 | Zero attempts and `CircuitOpenError` | Circuit breaker rejected admission | Inspect downstream health and breaker recovery settings |
 
-Class allowances count failures of that class within one execution and stop
-when the count exceeds the allowance. For example, `per_class_max_attempts={
-ErrorClass.TRANSIENT: 1}` permits a retry after the first transient failure and
-stops at the second, unless another limit stops execution first.
+For example, `per_class_max_attempts={ErrorClass.TRANSIENT: 1}` permits a retry
+after the first transient failure and stops at the second, even if a different
+failure occurs in between. Other limits can stop the operation sooner.
+See [Counting attempts](usage.md#counting-attempts) for mixed failure sequences.
 
 A breaker rejection from `execute()` is stored in `last_exception`, with zero
 attempts and `stop_reason=None`; do not look for a circuit-open `StopReason`.
@@ -80,6 +80,8 @@ terminal operation exceptions from `call()` are re-raised directly.
 
 ## Calls exceed the deadline or keep running after timeout
 
+If `DEADLINE_EXCEEDED` reports zero attempts, check how much of the deadline
+was spent in the start hook. At the deadline, no new call is dispatched.
 The retry deadline does not interrupt an in-flight operation. Sync attempt
 timeouts cannot stop an already-running thread; async cancellation may need
 cleanup time. Configure native client timeouts and inspect blocking work.
@@ -104,7 +106,8 @@ policy's attempt count.
 The final allowed failed attempt reports exhaustion without emitting `retry`,
 consuming a retry token, or sleeping. Earlier retry decisions may still be
 aborted or deferred, so a `retry` event does not guarantee another operation
-invocation. Use `outcome.attempts` or attempt hooks to count calls.
+invocation. Use `outcome.attempts` to count calls. A [start hook can use up
+the remaining time](usage.md#retry-deadlines) before the operation runs.
 
 ## Prepare a useful bug report
 

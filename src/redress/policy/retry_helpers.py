@@ -117,14 +117,18 @@ def _resolve_attempt_hooks(
     return start, end
 
 
-def _call_attempt_start(
+def _admit_attempt(
     hook: AttemptHook | None,
+    end_hook: AttemptHook | None,
     *,
     state: _RetryState,
     attempt: int,
-) -> None:
+) -> bool:
+    """Check the deadline before dispatch, including time spent in the start hook."""
+    if state.deadline_reached(attempt - 1):
+        return False
     if hook is None:
-        return
+        return True
     ctx = AttemptContext(
         attempt=attempt,
         operation=state.operation,
@@ -138,6 +142,23 @@ def _call_attempt_start(
         sleep_s=None,
     )
     _call_attempt_hook(hook, ctx)
+    if not state.deadline_reached(attempt - 1):
+        return True
+
+    # Pair the start notification even though the operation did not run.
+    _call_attempt_end(
+        end_hook,
+        state=state,
+        attempt=attempt,
+        classification=None,
+        exception=None,
+        result=None,
+        decision=AttemptDecision.RAISE,
+        stop_reason=StopReason.DEADLINE_EXCEEDED,
+        cause=None,
+        sleep_s=None,
+    )
+    return False
 
 
 def _call_attempt_end(
@@ -235,17 +256,7 @@ def _finalize_attempt(
             sleep_s=None,
         )
 
-    if state.elapsed() > state.policy.deadline:
-        state.last_stop_reason = StopReason.DEADLINE_EXCEEDED
-        state.emit(
-            EventName.DEADLINE_EXCEEDED.value,
-            attempt,
-            0.0,
-            state.last_class,
-            exception,
-            stop_reason=StopReason.DEADLINE_EXCEEDED,
-            cause=cause,
-        )
+    if state.deadline_reached(attempt):
         return _AttemptOutcome(
             decision=AttemptDecision.RAISE,
             classification=classification,
