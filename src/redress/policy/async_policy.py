@@ -86,6 +86,7 @@ class AsyncPolicy:
 
             # Circuit breaker check
             check_breaker(ctx)
+            func = ctx.track_dispatch(func)
 
             try:
                 if self.retry is None:
@@ -117,8 +118,8 @@ class AsyncPolicy:
             except AbortRetryError as exc:
                 self._handle_abort_call(ctx, exc, on_attempt_end)
                 raise
-            except RetryExhaustedError as exc:
-                self._handle_exhausted_call(ctx, exc)
+            except RetryExhaustedError:
+                # ExecutionContext settles the probe based on this call's dispatch.
                 raise
             except Exception as exc:
                 self._handle_exception_call(ctx, exc, on_attempt_end)
@@ -171,18 +172,6 @@ class AsyncPolicy:
                 ),
             )
         record_cancel(ctx)
-
-    def _handle_exhausted_call(
-        self,
-        ctx: ExecutionContext,
-        exc: RetryExhaustedError,
-    ) -> None:
-        """Handle RetryExhaustedError in call mode."""
-        if exc.stop_reason is StopReason.DEADLINE_EXCEEDED and exc.attempts == 0:
-            record_cancel(ctx)
-            return
-        klass = exc.last_class or ErrorClass.UNKNOWN
-        record_failure(ctx, klass)
 
     def _handle_exception_call(
         self,
@@ -277,7 +266,7 @@ class AsyncPolicy:
         retry = self.retry
         assert retry is not None
         outcome = await retry.execute(
-            func,
+            ctx.track_dispatch(func),
             on_metric=on_metric,
             on_log=on_log,
             operation=operation,

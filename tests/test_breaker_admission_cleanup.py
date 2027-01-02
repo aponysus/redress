@@ -17,6 +17,8 @@ from redress import (
     ErrorClass,
     Policy,
     Retry,
+    RetryExhaustedError,
+    StopReason,
     default_classifier,
 )
 
@@ -65,6 +67,50 @@ def invoke(policy: Any, surface: str, operation: Callable[[], Any], **kwargs: An
         return getattr(policy, surface)(operation, **kwargs)
     except BaseException as exc:
         return exc
+
+
+@pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("surface", ["call", "execute"])
+@pytest.mark.parametrize("with_retry", [False, True], ids=["plain", "retry"])
+def test_nested_deadline_releases_only_the_inner_probe(
+    asynchronous: bool, surface: str, with_retry: bool
+) -> None:
+    _, outer_breaker = ready_breaker()
+    _, inner_breaker = ready_breaker()
+    outer = make_policy(asynchronous, outer_breaker, with_retry)
+    inner = make_policy(asynchronous, inner_breaker, deadline_s=0.0)
+    calls = 0
+
+    def unexpected() -> None:
+        pytest.fail("the inner deadline must prevent dispatch")
+
+    def operation() -> Any:
+        nonlocal calls
+        calls += 1
+        return inner.call(unexpected)
+
+    def run() -> Any:
+        value = getattr(outer, surface)(operation)
+        return asyncio.run(value) if asynchronous else value
+
+    if surface == "execute" and not with_retry:
+        outcome = run()
+        assert not outcome.ok
+        assert outcome.attempts == 1
+        error = outcome.last_exception
+    else:
+        with pytest.raises(RetryExhaustedError) as caught:
+            run()
+        error = caught.value
+
+    assert isinstance(error, RetryExhaustedError)
+    assert error.stop_reason is StopReason.DEADLINE_EXCEEDED
+    assert error.attempts == 0
+    assert calls == 1
+    assert inner_breaker.state is CircuitState.HALF_OPEN
+    assert inner_breaker.allow().allowed
+    assert outer_breaker.state is CircuitState.OPEN
+    assert not outer_breaker.allow().allowed
 
 
 @pytest.mark.parametrize("surface", ["call", "execute"])

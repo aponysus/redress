@@ -6,6 +6,7 @@ reducing duplication in policy.py and async_policy.py.
 """
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Any, Literal
@@ -15,6 +16,7 @@ from ..classify import default_classifier
 from ..errors import (
     CircuitOpenError,
     ErrorClass,
+    RetryExhaustedError,
     StopReason,
 )
 from .base import _normalize_classification
@@ -27,6 +29,7 @@ from .types import (
     LogHook,
     MetricHook,
     RetryOutcome,
+    T,
 )
 
 # ---------------------------------------------------------------------------
@@ -49,6 +52,18 @@ class ExecutionContext:
     on_log: LogHook | None
     operation: str | None
     breaker_decision: _BreakerDecision | None = None
+    dispatched: bool = False
+
+    def track_dispatch(self, func: Callable[[], T]) -> Callable[[], T]:
+        """Track invocation after admission, including for awaitable factories."""
+        if self.breaker is None:
+            return func
+
+        def invoke() -> T:
+            self.dispatched = True
+            return func()
+
+        return invoke
 
     def __enter__(self) -> "ExecutionContext":
         return self
@@ -59,6 +74,11 @@ class ExecutionContext:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
+        # A nested policy can raise with zero attempts even though our probe ran.
+        # Both call() and the retry runner in execute() propagate that exception.
+        if isinstance(exc, RetryExhaustedError) and self.dispatched:
+            record_failure(self, exc.last_class or ErrorClass.UNKNOWN)
+            return
         # This also covers failures in admission events and exception handlers.
         record_cancel(self)
 
