@@ -79,6 +79,7 @@ class Policy:
 
             # Circuit breaker check
             check_breaker(ctx)
+            func = ctx.track_dispatch(func)
 
             try:
                 if self.retry is None:
@@ -105,8 +106,8 @@ class Policy:
             except AbortRetryError as exc:
                 self._handle_abort_call(ctx, exc, on_attempt_end)
                 raise
-            except RetryExhaustedError as exc:
-                self._handle_exhausted_call(ctx, exc)
+            except RetryExhaustedError:
+                # ExecutionContext settles the probe based on this call's dispatch.
                 raise
             except Exception as exc:
                 self._handle_exception_call(ctx, exc, on_attempt_end)
@@ -159,15 +160,6 @@ class Policy:
                 ),
             )
         record_cancel(ctx)
-
-    def _handle_exhausted_call(
-        self,
-        ctx: ExecutionContext,
-        exc: RetryExhaustedError,
-    ) -> None:
-        """Handle RetryExhaustedError in call mode."""
-        klass = exc.last_class or ErrorClass.UNKNOWN
-        record_failure(ctx, klass)
 
     def _handle_exception_call(
         self,
@@ -262,7 +254,7 @@ class Policy:
         retry = self.retry
         assert retry is not None
         outcome = retry.execute(
-            func,
+            ctx.track_dispatch(func),
             on_metric=on_metric,
             on_log=on_log,
             operation=operation,
@@ -279,7 +271,9 @@ class Policy:
         if ctx.breaker is not None:
             if outcome.ok:
                 record_success(ctx)
-            elif outcome.stop_reason == StopReason.ABORTED:
+            elif outcome.stop_reason is StopReason.ABORTED or (
+                outcome.stop_reason is StopReason.DEADLINE_EXCEEDED and outcome.attempts == 0
+            ):
                 record_cancel(ctx)
             else:
                 klass = outcome.last_class or ErrorClass.UNKNOWN

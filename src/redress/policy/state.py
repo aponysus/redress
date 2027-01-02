@@ -87,6 +87,25 @@ class _RetryState:
     def elapsed(self) -> timedelta:
         return timedelta(seconds=time.monotonic() - self.start_mono)
 
+    def deadline_reached(self, attempts: int) -> bool:
+        """Stop at the deadline, reporting only operations actually invoked."""
+        if self.elapsed() < self.policy.deadline:
+            return False
+        self._record_deadline(attempts)
+        return True
+
+    def _record_deadline(self, attempts: int) -> None:
+        self.last_stop_reason = StopReason.DEADLINE_EXCEEDED
+        self.emit(
+            EventName.DEADLINE_EXCEEDED.value,
+            attempts,
+            0.0,
+            self.last_class,
+            self.last_exc,
+            stop_reason=self.last_stop_reason,
+            cause=self.last_cause,
+        )
+
     def emit(
         self,
         event: str,
@@ -253,17 +272,7 @@ class _RetryState:
                 )
                 return _RetryDecision("raise")
 
-        if self.elapsed() > self.policy.deadline:
-            self.last_stop_reason = StopReason.DEADLINE_EXCEEDED
-            self.emit(
-                EventName.DEADLINE_EXCEEDED.value,
-                attempt,
-                0.0,
-                klass,
-                exc,
-                stop_reason=StopReason.DEADLINE_EXCEEDED,
-                cause=cause,
-            )
+        if self.deadline_reached(attempt):
             return _RetryDecision("raise")
 
         strategy = self.policy._select_strategy(klass)
@@ -288,16 +297,7 @@ class _RetryState:
         remaining = self.policy.deadline - self.elapsed()
         remaining_s = remaining.total_seconds()
         if remaining_s <= 0:
-            self.last_stop_reason = StopReason.DEADLINE_EXCEEDED
-            self.emit(
-                EventName.DEADLINE_EXCEEDED.value,
-                attempt,
-                0.0,
-                klass,
-                exc,
-                stop_reason=StopReason.DEADLINE_EXCEEDED,
-                cause=cause,
-            )
+            self._record_deadline(attempt)
             return _RetryDecision("raise")
 
         # Only schedule retry work when another operation attempt is available.

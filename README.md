@@ -116,6 +116,11 @@ Use `Policy(retry=Retry(...))` as the default entry point. It is the canonical
 API for combining retries, circuit breakers, budgets, shared hooks, and
 structured outcomes.
 
+The retry deadline applies before each call, including time spent in attempt
+hooks. A call already in progress can still succeed after the deadline.
+See [retry deadlines](docs/usage.md#retry-deadlines) and
+[counting attempts](docs/usage.md#counting-attempts) for examples.
+
 ### Retry-only shortcuts
 
 `RetryPolicy` is still available when you only need retry behavior:

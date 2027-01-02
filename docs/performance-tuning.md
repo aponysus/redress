@@ -10,7 +10,8 @@ plus classifier and hook work. `max_attempts` includes the initial call.
 Start with a small attempt ceiling and an explicit `deadline_s` derived from
 the caller's time budget, leaving room for response handling.
 
-`deadline_s` uses monotonic elapsed time to bound retry decisions and sleeps.
+`deadline_s` uses monotonic elapsed time to bound attempt admission, retry
+decisions and requested sleeps. Time spent in hooks counts toward this limit.
 It is not a hard wall-clock timeout: a running operation can outlive it and can
 return successfully after it. Use client connect/read/request timeouts to bound
 actual I/O. `attempt_timeout_s` is optional and is not automatically reduced to

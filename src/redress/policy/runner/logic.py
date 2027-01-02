@@ -259,6 +259,19 @@ def emit_max_attempts_exceeded(
     state.last_stop_reason = StopReason.MAX_ATTEMPTS_GLOBAL
 
 
+def raise_deadline_exceeded(state: _RetryState, attempts: int) -> NoReturn:
+    """Preserve the last operation error when time runs out between attempts."""
+    if state.last_exc is not None:
+        raise state.last_exc
+    raise RetryExhaustedError(
+        stop_reason=StopReason.DEADLINE_EXCEEDED,
+        attempts=attempts,
+        last_class=state.last_class,
+        last_exception=None,
+        last_result=state.last_result,
+    )
+
+
 def raise_exhausted_call(state: _RetryState, policy: _BaseRetryPolicy) -> NoReturn:
     """
     Handle retry exhaustion in call mode - emit event and raise appropriate exception.

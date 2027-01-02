@@ -71,7 +71,8 @@ class Retry(_BaseRetryPolicy):
             }
 
     deadline_s:
-        Total wall-clock time (in seconds) allowed across all attempts.
+        Time in seconds to admit attempts, including hooks and sleeps.
+        Operations already in progress can finish after the deadline.
 
     max_attempts:
         Hard cap on how many attempts will be made, regardless of deadline.

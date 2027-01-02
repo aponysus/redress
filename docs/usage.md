@@ -83,13 +83,28 @@ policy = RetryPolicy(
 )
 ```
 
-Per-class limit semantics:
+### Counting attempts
 
-`per_class_max_attempts` is a cap on total attempts for that class (including the initial attempt, not just retries). For example, `limit=1` means only the first attempt is allowed for that class; retries will not occur.
+`max_attempts` counts all calls to the operation, including the first. Set it
+to `1` to disable retries or `2` to allow at most one retry.
 
-- `0` = no attempts for that class
-- `1` = one total attempt for that class
-- `2` = two total attempts for that class
+`per_class_max_attempts` counts failures separately for each configured class.
+`max_unknown_attempts` counts only `UNKNOWN` failures (default `2`, or `None`
+to disable this check). Both stop when the count **exceeds** the allowance.
+For either setting, allowances of `0`, `1`, and `2` stop on the first, second,
+and third matching failure, respectively, unless another limit stops execution
+sooner. Classified results and exceptions share the same counters.
+
+Suppose calls alternate between `TRANSIENT` and `UNKNOWN` failures, starting with
+`TRANSIENT`. The second transient failure occurs on call three because the
+intervening unknown failure leaves the transient counter unchanged.
+
+| `max_attempts` | Transient allowance | `max_unknown_attempts` | Calls | Stop reason |
+| --- | --- | --- | --- | --- |
+| 2 | 1 | 1 | 2 | `MAX_ATTEMPTS_GLOBAL` |
+| 6 | 1 | 1 | 3 | `MAX_ATTEMPTS_PER_CLASS` |
+| 6 | 2 | 1 | 4 | `MAX_UNKNOWN_ATTEMPTS` |
+
 ## Retry budgets
 
 Use a shared budget to cap retry volume across operations or policies.
@@ -116,6 +131,25 @@ Budgets are a coarse backpressure mechanism that limit aggregate retry work.
 - Start with `max_retries` near your peak concurrency.
 - Set `window_s` to match the upstream recovery window (e.g., 30–120s).
 - Alert on `BUDGET_EXHAUSTED` and consider dropping concurrency or widening the window.
+
+## Retry deadlines
+
+The retry clock starts when the retry component begins execution. Before each
+operation, the runner checks that elapsed time is strictly below `deadline_s`.
+This includes time spent sleeping and running hooks. For example, if a one-second
+deadline expires in the first start hook, the operation never runs.
+
+- `execute()` returns `ok=False` and `DEADLINE_EXCEEDED`. The `attempts` field and
+  the `deadline_exceeded` event count actual calls, which can be zero.
+- `call()` re-raises the last operation exception. If the last failure was a
+  result or no call ran, it raises `RetryExhaustedError` with the same stop reason.
+- An expired deadline skips the next start hook. If the start hook itself uses
+  up the remaining time, the matching end hook receives `RAISE` and
+  `DEADLINE_EXCEEDED` for that attempt number, with no operation result or exception.
+
+The check happens before dispatch, including before submitting work to a timeout
+thread or scheduling a coroutine. An operation already dispatched can finish
+successfully after the deadline.
 
 ## Per-attempt timeouts
 

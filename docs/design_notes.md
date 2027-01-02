@@ -16,7 +16,7 @@ implementation details.
 - **Unified policy model:** `Policy` / `AsyncPolicy` are the primary containers. Retry is one optional component (`Retry` / `AsyncRetry`) rather than the only execution model.
 - **Backward-compatible sugar:** `RetryPolicy` and `AsyncRetryPolicy` remain convenience wrappers for retry-only use cases, but they intentionally mirror the unified policy semantics.
 - **Circuit breakers wrap operations, not attempts:** Breakers observe the final operation outcome after retry processing so fail-fast behavior and retry behavior stay coordinated.
-- **Strict envelopes:** Deadline and max-attempts are enforced before each attempt; sleeps are capped to remaining deadline to avoid overruns.
+- **Attempt admission:** Dispatch requires an available attempt and time remaining after the start hook. Requested sleeps are capped to the remaining time. The [retry deadline](usage.md#retry-deadlines) does not interrupt work already in progress.
 - **Classification first:** Policies are domain-agnostic; callers map exceptions to `ErrorClass` via classifiers (default or custom).
 - **Per-class backoff:** Strategies are looked up by class, falling back to a default; absence of a strategy is a hard error.
 - **Result and exception symmetry:** Retry decisions can be driven by exceptions or returned results; both feed the same stop reasons and outcome surface.
@@ -26,4 +26,4 @@ implementation details.
 - **Sync/async symmetry:** `Policy` / `AsyncPolicy`, `Retry` / `AsyncRetry`, and the `@retry` decorator share the same mental model.
 - **Context reuse:** Context managers bind hooks/operations once for batches; avoid repeating kwargs on every call.
 - **Structured terminal outcomes:** `execute()` returns `RetryOutcome` with stop reason, attempts, and last failure information so integrations do not need to infer lifecycle state from hook events alone.
-- **Unknowns:** `max_unknown_attempts` prevents unbounded retries on unclassified errors; deadline remains a global guardrail.
+- **Attempt counts:** `max_attempts` includes the initial call. The per-class and unknown counters stop retries when matching failures exceed their [allowances](usage.md#counting-attempts) within one execution.

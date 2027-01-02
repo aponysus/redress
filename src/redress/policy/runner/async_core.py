@@ -20,11 +20,11 @@ from ...sleep import (
 from ..base import _BaseRetryPolicy
 from ..retry_helpers import (
     _abort_outcome,
+    _admit_attempt,
     _async_failure_outcome,
     _build_outcome,
     _call_attempt_end,
     _call_attempt_end_from_outcome,
-    _call_attempt_start,
 )
 from ..state import _RetryState
 from ..types import (
@@ -46,6 +46,7 @@ from .logic import (
     determine_action_from_outcome,
     emit_success,
     handle_abort_in_call,
+    raise_deadline_exceeded,
     raise_exhausted_call,
     raise_scheduled,
     should_classify_result,
@@ -127,7 +128,8 @@ async def _run_async_call(
         attempt_state = AttemptState()
 
         state.check_abort(attempt - 1)
-        _call_attempt_start(attempt_start_hook, state=state, attempt=attempt)
+        if not _admit_attempt(attempt_start_hook, attempt_end_hook, state=state, attempt=attempt):
+            raise_deadline_exceeded(state, attempt - 1)
         attempt_state.started = True
 
         try:
@@ -266,7 +268,12 @@ async def _run_async_execute(
 
         try:
             state.check_abort(attempt - 1)
-            _call_attempt_start(attempt_start_hook, state=state, attempt=attempt)
+            if not _admit_attempt(
+                attempt_start_hook, attempt_end_hook, state=state, attempt=attempt
+            ):
+                return _build_outcome(
+                    ok=False, value=None, state=state, attempts=attempts, timeline=timeline
+                )
             attempt_state.started = True
             attempts = attempt
 

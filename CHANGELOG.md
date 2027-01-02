@@ -5,6 +5,7 @@ Release notes are maintained here.
 ## [Unreleased]
 
 ### Fixed
+- Sync and async retries check the deadline before dispatch, including time spent in hooks and sleeps. A deadline reached before the first call reports zero attempts and releases the circuit-breaker probe. Corrected the examples for per-class and unknown failure limits without changing how failures are counted.
 - Prometheus hooks now use each metric's declared label schema, filling missing values with empty strings so retry, success, exhaustion, abort, and breaker events reach real Prometheus metrics. Existing counter schemas remain supported without configuration changes. Counter failures no longer suppress retry-delay histogram observations. Both `prometheus_hooks` and `prometheus_metric_hook` support explicit label selection; wrappers without label metadata retain legacy tag forwarding unless labels are configured.
 - Policies now release unfinished circuit-breaker admissions on every exit, including cancellation during `AsyncPolicy.execute()` retries, callback interruptions, and escaping retry-processing exceptions. Completion and cancellation are tied to the owning admission so older executions, rejected calls, and preflight aborts cannot resolve another half-open probe. Sync/async `call()` and `execute()` preserve cancellation and process-exit exceptions.
 - HTTPX body snapshots reject mappings with duplicate keys before sending, preventing loss of repeated form fields or uploads. Use lists of form values or lists of upload pairs to preserve repeated names across retries.
